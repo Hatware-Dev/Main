@@ -1,0 +1,204 @@
+-- SCRIPT MỞ MÃ NGUỒN MẤY CU SKID THOẢI MÁI
+
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local Terrain = Workspace:FindFirstChildOfClass("Terrain")
+
+local GRAY_SKY = Color3.fromRGB(165, 165, 165)
+local BRIGHT_AMBIENT = Color3.fromRGB(205, 205, 205)
+
+local DESTROY_CLASSES = {
+	Texture = true,
+	Decal = true,
+	SurfaceAppearance = true,
+	ParticleEmitter = true,
+	Trail = true,
+	Beam = true,
+	Fire = true,
+	Smoke = true,
+	Sparkles = true,
+	Highlight = true,
+	PointLight = true,
+	SpotLight = true,
+	SurfaceLight = true,
+	Explosion = true,
+}
+
+-- Khóa toàn bộ thông số ánh sáng (chống chiêu thức làm tối màn hình)
+local isLocking = false
+local function forceBrightLighting()
+	if isLocking then
+		return
+	end
+	isLocking = true
+
+	pcall(function()
+		Lighting.Technology = Enum.Technology.Compatibility
+	end)
+	Lighting.GlobalShadows = false
+	Lighting.Brightness = 2
+	Lighting.ExposureCompensation = 0
+	Lighting.ClockTime = 14
+	Lighting.Ambient = BRIGHT_AMBIENT
+	Lighting.OutdoorAmbient = BRIGHT_AMBIENT
+	Lighting.ColorShift_Top = BRIGHT_AMBIENT
+	Lighting.ColorShift_Bottom = BRIGHT_AMBIENT
+	Lighting.FogColor = GRAY_SKY
+	Lighting.FogStart = 100000
+	Lighting.FogEnd = 100000
+	Lighting.EnvironmentDiffuseScale = 0
+	Lighting.EnvironmentSpecularScale = 0
+
+	isLocking = false
+end
+
+local function stripPostEffects(container: Instance)
+	for _, child in ipairs(container:GetChildren()) do
+		if child.Name ~= "GraySky" and (
+			child:IsA("Sky")
+			or child:IsA("Atmosphere")
+			or child:IsA("PostEffect")
+			or child:IsA("Clouds")
+		) then
+			task.defer(function()
+				if child and child.Parent then
+					child:Destroy()
+				end
+			end)
+		end
+	end
+end
+
+-- Dọn sạch hiệu ứng cũ trong Lighting & Camera
+stripPostEffects(Lighting)
+if Workspace.CurrentCamera then
+	stripPostEffects(Workspace.CurrentCamera)
+end
+
+local sky = Instance.new("Sky")
+sky.Name = "GraySky"
+sky.SkyboxBk = ""
+sky.SkyboxDn = ""
+sky.SkyboxFt = ""
+sky.SkyboxLf = ""
+sky.SkyboxRt = ""
+sky.SkyboxUp = ""
+sky.SunTextureId = ""
+sky.MoonTextureId = ""
+sky.CelestialBodiesShown = false
+sky.Parent = Lighting
+
+forceBrightLighting()
+
+-- Khóa mọi thuộc tính Lighting bị chiêu thức thay đổi (không loop)
+Lighting.Changed:Connect(function()
+	forceBrightLighting()
+end)
+
+-- Xóa ngay hiệu ứng màn hình tối (ColorCorrection, Blur, Sky đen...) khi chiêu tung ra
+Lighting.ChildAdded:Connect(function(child)
+	if child.Name ~= "GraySky" and (
+		child:IsA("Sky")
+		or child:IsA("Atmosphere")
+		or child:IsA("PostEffect")
+		or child:IsA("Clouds")
+	) then
+		task.defer(function()
+			if child and child.Parent then
+				child:Destroy()
+			end
+		end)
+	end
+end)
+
+-- Nhiều game nhét hiệu ứng làm tối màn hình vào CurrentCamera thay vì Lighting
+local function hookCamera(cam: Camera?)
+	if not cam then
+		return
+	end
+	stripPostEffects(cam)
+	cam.ChildAdded:Connect(function(child)
+		if child:IsA("PostEffect") then
+			task.defer(function()
+				if child and child.Parent then
+					child:Destroy()
+				end
+			end)
+		end
+	end)
+end
+
+hookCamera(Workspace.CurrentCamera)
+Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	hookCamera(Workspace.CurrentCamera)
+end)
+
+-- Tắt sóng nước & cỏ Terrain
+if Terrain then
+	Terrain.WaterWaveSize = 0
+	Terrain.WaterWaveSpeed = 0
+	Terrain.WaterReflectance = 0
+	Terrain.WaterTransparency = 1
+	pcall(function()
+		Terrain.Decoration = false
+	end)
+end
+
+-- Xóa texture & hiệu ứng skill
+local function cleanObject(obj: Instance)
+	if DESTROY_CLASSES[obj.ClassName] then
+		task.defer(function()
+			if obj and obj.Parent then
+				obj:Destroy()
+			end
+		end)
+		return
+	end
+
+	if obj:IsA("MeshPart") then
+		obj.TextureID = ""
+		obj.Material = Enum.Material.SmoothPlastic
+		obj.Reflectance = 0
+		obj.CastShadow = false
+	elseif obj:IsA("BasePart") then
+		obj.Material = Enum.Material.SmoothPlastic
+		obj.Reflectance = 0
+		obj.CastShadow = false
+	elseif obj:IsA("SpecialMesh") then
+		obj.TextureId = ""
+	elseif obj:IsA("ShirtGraphic") then
+		obj.Graphic = ""
+	elseif obj:IsA("Shirt") then
+		obj.ShirtTemplate = ""
+	elseif obj:IsA("Pants") then
+		obj.PantsTemplate = ""
+	end
+end
+
+task.spawn(function()
+	local allObjects = Workspace:GetDescendants()
+	for i = 1, #allObjects do
+		local obj = allObjects[i]
+		if obj and obj.Parent then
+			pcall(cleanObject, obj)
+		end
+		if i % 500 == 0 then
+			task.wait()
+		end
+	end
+end)
+
+Workspace.DescendantAdded:Connect(function(obj)
+	if obj and obj.Parent then
+		pcall(cleanObject, obj)
+	end
+end)
+
+pcall(function()
+	settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+end)
